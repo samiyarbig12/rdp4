@@ -1,0 +1,63 @@
+name: Deploy Windows 2022 VM on IBM Cloud
+
+on:
+  workflow_dispatch:
+
+env:
+  VM_NAME: github-windows-vm
+  VM_IMAGE: ibm-windows-2022-standard-amd64
+  VM_PROFILE: bx2d.48x64   # 48 vCPU, 64GB RAM
+  VM_ZONE: us-south-1      # منطقه IBM Cloud
+  TERMINATE_AFTER: 180     # دقیقه قبل از حذف خودکار VM
+
+permissions:
+  contents: read
+
+jobs:
+  create-windows-vm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install IBM Cloud CLI
+        run: |
+          curl -fsSL https://clis.cloud.ibm.com/install/linux | sh
+          ibmcloud plugin install vpc-infrastructure -f
+
+      - name: Login to IBM Cloud
+        run: |
+          ibmcloud login --apikey ${{ secrets.IBM_CLOUD_API_KEY }} -r $VM_ZONE
+
+      - name: Create Windows VM
+        id: create_vm
+        run: |
+          echo "Creating Windows 2022 VM..."
+          VM_JSON=$(ibmcloud is instance-create $VM_NAME $VM_PROFILE $VM_ZONE $VM_IMAGE --json)
+          VM_ID=$(echo $VM_JSON | jq -r '.id')
+          echo "VM_ID=$VM_ID" >> $GITHUB_ENV
+          echo "VM created with ID: $VM_ID"
+
+      - name: Wait for VM to be running
+        run: |
+          echo "Waiting for VM to be running..."
+          ibmcloud is instance-wait $VM_ID
+          PUBLIC_IP=$(ibmcloud is instance $VM_ID --json | jq -r '.primary_network_interface.primary_ipv4_address')
+          echo "PUBLIC_IP=$PUBLIC_IP" >> $GITHUB_ENV
+          echo "✅ VM is ready at IP: $PUBLIC_IP"
+
+      - name: Show RDP connection info
+        run: |
+          echo "────────────────────────────"
+          echo "Windows 2022 VM is ready!"
+          echo "Public IP: $PUBLIC_IP"
+          echo "RDP: mstsc /v:$PUBLIC_IP"
+          echo "────────────────────────────"
+
+      - name: Schedule termination after timeout
+        run: |
+          echo "Sleeping for $TERMINATE_AFTER minutes before termination..."
+          sleep $((TERMINATE_AFTER * 60))
+          echo "Terminating VM..."
+          ibmcloud is instance-delete $VM_ID -f
+          echo "VM terminated ✅"
